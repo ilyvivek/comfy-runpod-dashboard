@@ -799,15 +799,15 @@
         const ready = ps === "running" && !!pod.comfy_ready;
         if (!e.waking && (ps === "creating" || ps === "starting" || (ps === "running" && !pod.comfy_ready))) return tag("setup", "Pod setting up", "The pod for this session is starting up.");
         if (e.waking) return tag("wake", "Waking", "A parked pod is being woken for this session.");
+        // before "Pod active" and "Parked": the pod stays up or gets parked right after a result, which would hide it
+        if (TAGS.fresh.has(sid)) return tag("new", "New results", "A result finished here since you last opened this session.");
         if (ready) return tag("on", "Pod active", "The pod used by this session is running.");
         const parked = ((S.parked && S.parked.parked_pods) || []).some((p) => {
             if (!p || !p.pod_id) return false;
-            if (TAGS.podSid[p.pod_id]) return TAGS.podSid[p.pod_id] === sid;
-            // only the open session's own pod cards are loaded, so only they can name a pod
-            return sid === S.activeId && S.pods.some((r) => r.pod_id === p.pod_id && S.owner[r.k] === sid);
+            // the backend names the session that used the pod last; the answer never depends on which session is open
+            return (p.waking ? TAGS.podSid[p.pod_id] || p.session_id : p.session_id || TAGS.podSid[p.pod_id]) === sid;
         });
         if (parked) return tag("park", "Parked", "This session's pod is parked and can be woken.");
-        if (TAGS.fresh.has(sid)) return tag("new", "New results", "A result finished here since you last opened this session.");
         return null;
     }
 
@@ -1654,6 +1654,7 @@
         window.dispatchEvent(new CustomEvent("crd-session-changed", { detail: { sid } }));
         // a pod the app has only seen in its list of live pods: show it until its own poll answers
         if (!window.__lastPodStatus && LIVE_PODS.has(sid)) window.__lastPodStatus = LIVE_PODS.get(sid);
+        renderPodCard();
     }
     // After a session's saved outputs are loaded: what happened to it while it was in the background.
     function replayBackground() {
@@ -3093,6 +3094,7 @@
                 const seen = LEDGER.get(S.activeId) || new Map();
                 for (const [k, e] of seen) if (e.pod_id === op.pod_id) seen.delete(k);
                 op.pod_id = st.pod_id;
+                renderPodCard();
             } else {
                 closePodRecord(op, "a different pod took over");
                 op = null;
@@ -3383,7 +3385,7 @@
         } else { stage = "Waiting to generate"; text = "Ready for a job"; }
         const lines = (text ? `<span>${esc(text)}</span>` : "") + (rate ? `<span class="ah-job-dim">${esc(rate)}</span>` : "") + (node ? `<span class="ah-job-dim">${esc(node)}</span>` : "");
         return `<div class="ah-job${job && ready ? " live" : ""}"><div class="ah-sec-head static"><span class="ah-sec-title">Current job</span><span class="ah-sec-sum">${esc(stage)}</span></div>` +
-            (!prev && !lines ? "" : `<div class="ah-job-row">` + (prev ? `<img class="ah-job-prev ah-hid-img" src="${esc(prev)}" alt="Live preview" onload="this.style.visibility='visible'" onerror="this.style.visibility='hidden'">` : "") +
+            (!prev && !lines ? "" : `<div class="ah-job-row">` + (prev ? `<img class="ah-job-prev ah-hid-img" src="${esc(prev)}" alt="Live preview" onload="this.style.display='block'" onerror="this.style.display='none'">` : "") +
             `<div class="ah-job-txt">${lines}</div></div>`) +
             (bar != null ? `<div class="ah-bar live"><i style="width:${bar}%"></i></div>` : "") + `</div>`;
     }
@@ -3436,7 +3438,7 @@
             if (!x) { a.appendChild(y.cloneNode(true)); continue; }
             if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y.cloneNode(true), x); continue; }
             if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; continue; }
-            // the live preview's own load / error handlers set its visibility: a redraw must not undo that
+            // the live preview's own load / error handlers set its display: a redraw must not undo that
             const keepStyle = x.classList.contains("ah-job-prev");
             for (const at of Array.from(x.attributes)) if (!y.hasAttribute(at.name) && !(keepStyle && at.name === "style")) x.removeAttribute(at.name);
             for (const at of Array.from(y.attributes)) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
@@ -3471,7 +3473,10 @@
         const isOffline = status === "offline" || status === "terminated" || status === "idle";
         const isError = status === "error";
         const isStopping = status === "terminating";
-        const isReady = status === "ready" || !!st.comfy_ready || activeJobs.length > 0;
+        // A "preparing" job can still be waiting for the pod, and a Nano Banana job never uses it: only a pod job that is
+        // really generating proves the pod is ready.
+        const podWorking = activeJobs.some((j) => j.status === "generating" && j.source !== "nano_banana");
+        const isReady = !isOffline && !isError && !isStopping && (status === "ready" || !!st.comfy_ready || podWorking || !!(openPod()?.t_ready) || activeJobs.length > 0);
         const isBooting = !isOffline && !isError && !isStopping && !isReady;
         const finished = G.queueDrained && !queueBusy;
 
@@ -5467,18 +5472,22 @@
 
     // "Show more" appears only when the three lines really cut the text off. The opened state is kept in S.xpOpen,
     // so it survives a card being redrawn. The size watcher re-checks when a card becomes visible or changes width.
-    function fitIntent(wrap) {
+    function fitIntent(wrap, cut) {
         const text = wrap && wrap.querySelector(".ah-xp-text");
         const btn = wrap && wrap.querySelector(".ah-xp-more");
         if (!text || !btn) return;
         const open = S.xpOpen.has(btn.dataset.xpMore);
         wrap.classList.toggle("open", open);
-        btn.hidden = !open && !(text.scrollHeight > text.clientHeight + 1);
+        btn.hidden = !open && !(cut === undefined ? text.scrollHeight > text.clientHeight + 1 : cut);
         btn.textContent = open ? "Show less" : "Show more";
         btn.setAttribute("aria-expanded", open ? "true" : "false");
     }
 
-    const intentSizes = window.ResizeObserver ? new ResizeObserver((entries) => entries.forEach((en) => fitIntent(en.target.parentElement))) : null;
+    const intentSizes = window.ResizeObserver ? new ResizeObserver((entries) => {
+        // measure every card first, then write, so the page is laid out once and not once per card
+        const cuts = entries.map((en) => en.target.scrollHeight > en.target.clientHeight + 1);
+        entries.forEach((en, i) => fitIntent(en.target.parentElement, cuts[i]));
+    }) : null;
 
     // Deliberately holds no score, note or pick: hydrateExpCards fills those in, so a card's markup only changes when the card does.
     function xpRateHtml(it) {
@@ -6700,8 +6709,8 @@
     }
 
     function mountParkedPill() {
-        const hdr = document.querySelector("#assistant-panel .assistant-header");
-        if (!hdr || $("ah-parked-pill")) return;
+        const head = document.querySelector("#ah-outputs-panel > .ah-out-head");
+        if (!head || $("ah-parked-pill")) return;
         const pill = document.createElement("div");
         pill.id = "ah-parked-pill";
         pill.hidden = true;
@@ -6710,9 +6719,7 @@
             `<span class="ah-parked-dot" aria-hidden="true"></span>` +
             `<span class="ah-parked-text" id="ah-parked-text"></span>` +
             `<button type="button" class="ah-parked-term-btn" id="ah-parked-term-btn" hidden>Terminate all parked</button>`;
-        const hdrBtns = hdr.querySelector(".assistant-header-buttons");
-        if (hdrBtns) hdr.insertBefore(pill, hdrBtns);
-        else hdr.appendChild(pill);
+        head.after(pill);   // its own row at the top of the Outputs panel
         $("ah-parked-term-btn")?.addEventListener("click", (e) => {
             e.stopPropagation();
             terminateAllParkedPods();
@@ -8540,7 +8547,6 @@
 
         // Where to generate sits beside the AI configuration pill inside the Direction A composer capsule.
         mountComposerCapsule();
-        mountParkedPill();
         polishEmptyState();
         initChatSkin();
         onEveryChatBox((msgBox) => {
@@ -8581,6 +8587,7 @@
                 `</div></div>`;
             view.appendChild(out);
         }
+        mountParkedPill();
 
         // 5. Drag & Drop Halo + Modal
         if (!$("ah-drop-halo")) {
