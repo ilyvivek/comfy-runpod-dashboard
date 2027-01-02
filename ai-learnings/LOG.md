@@ -1544,3 +1544,11 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - **What went well:** Investigator helper pinpointed both the 114 s image-pull wait and the `PERSIST_MODE=1` cu13 venv bug in 8 steps; Hydrogen Low implementer fixed both files, rebuilt (`RESULT: ALL MARKERS IN BUNDLE`), committed (`f9cfd86`), and pushed in 10 steps.
 - **Misses:** First Blackwell boot fix missed the `PERSIST_MODE=1` (`USE_VENV=1`) branch in `backend/runpod_manager.py`, requiring a second fix + rebuild.
 - **Next time:** When adding a skip-check to a bootstrap branch in `runpod_manager.py`, check BOTH `PERSIST_MODE=1` and `PERSIST_MODE=0` paths in the first pass.
+
+## 2027-01-01 — Antigravity — Parked-venv uv, skip VideoHelperSuite on image pods, container pull indicator
+
+- **Task:** Parked-venv `uv` speed-up, skip `ComfyUI-VideoHelperSuite` on image-only pods, and show container image pull status in UI (`ah_create.js`).
+- **Numbers:** 30 main API steps total across chat (avg 79k/step, 91% cache); 5 Hydrogen Low helpers (11 / 8 / 10 / 5 / 11 steps, avg 37–75k/step). 0 foreground waits >60s, 0 polling, 0 protected files touched.
+- **What went well:** Every helper stayed tiny (5–11 steps, <=75k avg), all 3 builds ran in the background via helpers, and all 3 fixes landed cleanly (`9f81a4d`).
+- **Misses:** Main chat had 1 run of 3 single look-only steps when locating `VideoHelperSuite` and `Machine is running`; could have batched those two greps into one command.
+- **Next time:** Batch independent greps across backend and frontend in a single command.
