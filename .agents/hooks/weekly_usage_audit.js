@@ -10,7 +10,6 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const http = require('http');
 const { execFileSync } = require('child_process');
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -144,116 +143,27 @@ try {
     '(8) check all the features and fixes that were implemented that week and see if there is anything that was not completed, still needs to be implemented or finished, or anything that was implemented but not verified as working and needs follow-up. ' +
     'Present the findings and concrete proposed adjustments to GEMINI.md, .agents/hooks/, ai-learnings/LEARNINGS.md, or the app (boot/GPU scoring), then STOP and wait for the user\'s approval before making any edits.';
 
-  const logFile = path.join(stateDir, '.weekly_audit_hook.log');
-  const BANNER_COOLDOWN_MS = 6 * 60 * 60 * 1000;
-
-  function logFailure(reason) {
-    try {
-      fs.mkdirSync(stateDir, { recursive: true });
-      fs.appendFileSync(logFile, new Date(now).toISOString() + ' range=' + rangeLabel + ' ' + reason + '\n', 'utf8');
-    } catch (e) { /* ignore */ }
-  }
-
-  function emitFallback(reason) {
-    logFailure(reason);
-    if (now - Number(state.lastBannerAt || 0) < BANNER_COOLDOWN_MS) {
-      emit({});
+  try {
+    fs.mkdirSync(stateDir, { recursive: true });
+    state.lastAuditedSlot = currentSlot;
+    state.lastAuditedAt = new Date(now).toISOString();
+    if (liveResetTime) {
+      state.lastKnownResetTime = liveResetTime;
+      state.lastAuditedResetTime = nextAuditedResetTime;
     }
-    try {
-      fs.mkdirSync(stateDir, { recursive: true });
-      state.lastBannerAt = now;
-      fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
-    } catch (e) { /* ignore */ }
-    const agentMsg =
-      'WEEKLY USAGE AUDIT DUE (' + rangeLabel + '): ' +
-      'The hook could not create the sidebar chat directly (' + reason + '). ' +
-      'Immediately create it yourself via run_command using the Antigravity Conversations API ' +
-      '($env:ANTIGRAVITY_LS_ADDRESS, $env:ANTIGRAVITY_CSRF_TOKEN, $env:ANTIGRAVITY_PROJECT_ID) ' +
-      'with POST http://$env:ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/CreateConversation, ' +
-      'headers {"Content-Type":"application/json","Connect-Protocol-Version":"1","x-antigravity-csrf-token":$env:ANTIGRAVITY_CSRF_TOKEN}, ' +
-      'and JSON body {"projectId":$env:ANTIGRAVITY_PROJECT_ID,"title":"' + title + '","model":"gemini-4-neon-low","prompt":[{"text":' + JSON.stringify(promptText) + '}]} ' +
-      '(MUST use prompt: [{ text: ... }], NEVER initialPrompt, and confirm runState is RUN_STATE_RUNNING). ' +
-      'Then print the one-click link [Open ' + title + '](conversation://<new-id>) for the user.';
-    const userMsg = '**Weekly limit reset detected (' + rangeLabel + '):** creating the Weekly Usage Audit chat in the sidebar…';
-    emit({
-      injectSteps: [{
-        systemMessage: {
-          systemMessage: agentMsg,
-          metadata: { user_markdown: userMsg }
+    fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
+  } catch (e) { /* ignore */ }
+
+  emit({
+    injectSteps: [{
+      systemMessage: {
+        systemMessage: promptText,
+        metadata: {
+          user_markdown: '**Weekly limit reset detected (' + rangeLabel + '):** triggering Weekly Usage Audit in chat.'
         }
-      }]
-    });
-  }
-
-  const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
-  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
-  const proj = process.env.ANTIGRAVITY_PROJECT_ID;
-  if (!addr || !csrf || !proj) {
-    const missing = [!addr && 'ANTIGRAVITY_LS_ADDRESS', !csrf && 'ANTIGRAVITY_CSRF_TOKEN', !proj && 'ANTIGRAVITY_PROJECT_ID'].filter(Boolean).join(', ');
-    emitFallback('missing env: ' + missing);
-  }
-
-  const [host, portStr] = addr.split(':');
-  const body = JSON.stringify({
-    projectId: proj,
-    title,
-    model: 'gemini-4-neon-low',
-    prompt: [{ text: promptText }]
-  });
-
-  const req = http.request({
-    hostname: host || '127.0.0.1',
-    port: Number(portStr) || 80,
-    path: '/product.v1.ConversationService/CreateConversation',
-    method: 'POST',
-    timeout: 4000,
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Length': Buffer.byteLength(body),
-      'Connect-Protocol-Version': '1',
-      'x-antigravity-csrf-token': csrf
-    }
-  }, (res) => {
-    let data = '';
-    res.on('data', (chunk) => { data += chunk; });
-    res.on('end', () => {
-      try {
-        const parsed = JSON.parse(data);
-        const newId = (parsed.conversation && parsed.conversation.id) || parsed.id;
-        if (res.statusCode >= 200 && res.statusCode < 300 && newId) {
-          try {
-            fs.mkdirSync(stateDir, { recursive: true });
-            state.lastAuditedSlot = currentSlot;
-            state.lastAuditedAt = new Date(now).toISOString();
-            if (liveResetTime) {
-              state.lastKnownResetTime = liveResetTime;
-              state.lastAuditedResetTime = nextAuditedResetTime;
-            }
-            fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), 'utf8');
-          } catch (e) { /* ignore */ }
-          emit({
-            injectSteps: [{
-              systemMessage: {
-                systemMessage: 'Weekly Usage Audit chat created in sidebar.',
-                metadata: {
-                  user_markdown: '**Weekly limit reset detected:** started [' + title + '](conversation://' + newId + ') in the sidebar to review last week\'s exact quota window (' + rangeLabel + ') and propose optimizations (requires your approval before any changes).'
-                }
-              }
-            }]
-          });
-          return;
-        }
-        emitFallback('HTTP ' + res.statusCode + (newId ? '' : ' (no conversation id)'));
-      } catch (e) {
-        emitFallback('invalid JSON response (HTTP ' + res.statusCode + ')');
       }
-    });
+    }]
   });
-
-  req.on('error', (err) => emitFallback('request error: ' + (err && err.message ? err.message : 'unknown')));
-  req.on('timeout', () => { req.destroy(); emitFallback('request timeout'); });
-  req.write(body);
-  req.end();
 } catch (e) {
   emit({});
 }

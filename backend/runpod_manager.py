@@ -1946,6 +1946,8 @@ class RunPodManager:
             '  elif [ -n "$DRV_MAJ" ] && [ "$DRV_MAJ" -ge 13 ] 2>/dev/null; then TORCH_NOTE="GPU compute cap ${GPU_CC:-unknown} < 9.0, staying on base cu128 torch";',
             '  else TORCH_NOTE="driver CUDA ${DRV_CUDA:-unknown} < 13.0 (or unreadable), staying on cu128"; fi',
             'fi',
+            'BASE_HAS_CU13="0"',
+            'if [ "$TORCH_VARIANT" = "cu13" ] && python -c "import torch; v=torch.__version__; raise SystemExit(0 if v.startswith(\'2.9.\') and \'+cu13\' in v else 1)" 2>/dev/null; then BASE_HAS_CU13="1"; TORCH_NOTE="base image already has $(python -c \'import torch;print(torch.__version__)\' 2>&1 | tail -n 1) - skipping cu130 reinstall"; fi',
             'if [ "$PERSIST_MODE" = "1" ]; then',
             '  case "$TORCH_VARIANT" in',
             # 2026-12-23: the driver-chosen cu13 (TORCH_AUTO13=1, Ada/Ampere/Hopper) must NOT build a fresh full venv (it
@@ -1953,7 +1955,7 @@ class RunPodManager:
             # over the base python instead: into the --system-site-packages venv when parking, else the system python.
             # torchaudio is upgraded together with torch (the base image's torchaudio 2.8 will not import against torch 2.9;
             # torchaudio 2.9.0+cu130 exists on the cu130 index and ComfyUI imports torchaudio).
-            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; USE_VENV="1"; if [ "$TORCH_AUTO13" = "1" ]; then TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; if [ "$PARK_PERSIST" = "1" ]; then VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; fi ;;',
+            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; if [ "$BASE_HAS_CU13" = "1" ]; then if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; else USE_VENV="1"; if [ "$TORCH_AUTO13" = "1" ]; then TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; if [ "$PARK_PERSIST" = "1" ]; then VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; fi; fi ;;',
             '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; fi ;;',
             '  esac',
             '  if [ "$PARK_PERSIST" = "1" ] && [ "$VENV_SYS_PKGS" = "1" ]; then',
@@ -2267,13 +2269,19 @@ class RunPodManager:
             f"    if [ \"$VENV_SYS_PKGS\" = \"1\" ]; then "
             f"      python -m venv --system-site-packages \"$VENV_DIR\" 2>/dev/null || echo \"[bootstrap] WARNING: venv creation FAILED - the system python will be used\"; "
             f"      if [ -x \"$VENV_PIP\" ]; then PIP_BIN=\"$VENV_PIP\"; "
-            f"        ( {{ if [ \"$TORCH_AUTO13\" = \"1\" ]; then "
+            f"        ( {{ if [ \"$BASE_HAS_CU13\" = \"1\" ]; then "
+            f"            echo \"[bootstrap] TORCH: $TORCH_NOTE\"; "
+            f"          elif [ \"$TORCH_AUTO13\" = \"1\" ]; then "
             f"            T13_T0=$(date +%s); echo \"[bootstrap] TORCH: cu130 over the base python - started\"; "
             f"            if torch_install \"$VENV_PY\" \"$VENV_PIP\" /tmp/pip_torch13.log; then "
             f"              echo \"[bootstrap] TORCH: cu130 over the base python - finished in $(( $(date +%s) - T13_T0 )) s via $TORCH_INSTALLER, torch=$(\"$VENV_PY\" -c 'import torch;print(torch.__version__)' 2>&1 | tail -n 1)\"; "
             f"            else echo \"[bootstrap] WARNING: cu130 torch install FAILED (expected torch 2.9.0+cu130) - FALLING BACK to the image's cu128 torch. Last lines:\"; tail -n 15 /tmp/pip_torch13.log; "
             f"              timeout 900 \"$VENV_PIP\" install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; "
-            f"          timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; }} "
+            f"          if command -v uv >/dev/null 2>&1; then "
+            f"            timeout 600 env UV_CACHE_DIR=/tmp/uv_cache uv pip install --no-compile --python \"$VENV_PY\" -r {_cdir}/requirements.txt; "
+            f"          else "
+            f"            timeout 600 \"$VENV_PIP\" install --no-compile -q -r {_cdir}/requirements.txt; "
+            f"          fi; }} "
             f"        && {{ mkdir -p \"$(dirname \"$VENV_MARKER\")\" 2>/dev/null; touch \"$VENV_MARKER\" 2>/dev/null || true; }} && touch /tmp/venv_reqs_ok ) & "
             f"        PIP_PID=$!; fi; "
             f"    else "
