@@ -196,8 +196,9 @@
         if (!ind || !left) return;
         const on = left.querySelector(".ah-b.on");
         if (!on) { ind.classList.remove("on"); return; }
-        ind.style.width = on.offsetWidth + "px";
-        ind.style.transform = `translateX(${on.offsetLeft}px)`;
+        const w = on.offsetWidth, x = on.offsetLeft;   // both read before anything is written
+        ind.style.width = w + "px";
+        ind.style.transform = `translateX(${x}px)`;
         ind.classList.add("on");
     }
     window.addEventListener("resize", () => setTimeout(moveIndicator, 60));

@@ -2071,8 +2071,6 @@ class RunPodManager:
             "",
             "# aria2c for multi-connection downloads.",
             # curl is used for the ComfyUI source tarball (fix 2026-09-22).
-            # Overlap hf_transfer install with apt-get so it never blocks model downloads.
-            '( python3 -c "import hf_transfer" 2>/dev/null || python3 -m pip install -q hf_transfer >/dev/null 2>&1 || true ) &',
             # FAST-BOOT: a READY volume needs NO tools (no downloads, no clones),
             # so the apt phase is skipped entirely on skip-setup pods.
             'if [ "$PERSIST_MODE" = "1" ] && [ -f "$FAST_BOOT_MARKER" ]; then',
@@ -2090,6 +2088,7 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            '(python3 -c "import hf_transfer" 2>/dev/null || python3 -m pip install -q hf_transfer 2>/dev/null || true) &',
             'python3 /tmp/pod_status.py mark "Download tools ready" 2>/dev/null || true',
             'if [ -z "$SRC_PREFETCH_PID" ] && command -v curl >/dev/null 2>&1; then start_comfy_prefetch; fi',
             # FAST-BOOT VOLUME (2026-11-29): /workspace is the network volume when

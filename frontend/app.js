@@ -1728,6 +1728,7 @@ function syncAssistantSendButton() {
 // long conversation never sends an unaffordable payload.
 const INCLUDE_IMAGES_MAX = 8;
 
+let _logScroll = 0;
 function log(message, level = "info") {
     // TIMEZONE-EXPLICIT TIMESTAMP (user mandate 2026-08-31): the in-app log
     // box now shows the fixed zone label "CST" (Central Standard Time) so it
@@ -1742,7 +1743,8 @@ function log(message, level = "info") {
     line.className = `log-${level}`;
     line.textContent = `[${ts}] ${message}`;
     box.appendChild(line);
-    box.scrollTop = box.scrollHeight;
+    // one scroll per frame: measuring on every line made the whole page lay itself out again and again
+    if (!_logScroll) _logScroll = requestAnimationFrame(() => { _logScroll = 0; box.scrollTop = box.scrollHeight; });
     // Keep the log from growing without bound.
     while (box.children.length > 300) box.removeChild(box.firstChild);
     // FRONTEND→BACKEND LOG BRIDGE (user mandate 2026-08-31): every in-app log

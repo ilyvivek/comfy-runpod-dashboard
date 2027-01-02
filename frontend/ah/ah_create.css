@@ -1036,6 +1036,9 @@ html.ah .ah-gauge-lbl { margin-top: -6px; font-size: 10.5px; letter-spacing: .08
 html.ah .ah-gauge-sub { min-height: 14px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; line-height: 1.3; }
 html.ah .ah-gauge.wait svg { opacity: .45; }
 html.ah .ah-gauge.wait .needle { opacity: .35; }
+html.ah.ah-day .ah-gauge .track { stroke: color-mix(in srgb, var(--text) 20%, transparent); }
+html.ah.ah-day .ah-gauge .ticks line { stroke: color-mix(in srgb, var(--text) 32%, transparent); }
+html.ah.ah-day .ah-gauge.wait svg { opacity: .8; }
 
 /* clock strip */
 html.ah .ah-clocks { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 22px; padding: 10px 14px; border-radius: 16px; background: var(--field); border: 1px solid var(--line); }
@@ -1056,7 +1059,8 @@ html.ah .ah-sec-title { font-size: 10.5px; letter-spacing: .1em; text-transform:
 html.ah .ah-sec-sum { flex: 1; min-width: 0; text-align: right; font-size: 12px; }
 html.ah .ah-sec-chev { color: var(--dim); font-size: 11px; }
 html.ah .ah-job-row { display: flex; gap: 10px; align-items: flex-start; }
-html.ah .ah-job-prev { width: 64px; height: 64px; flex: none; object-fit: cover; border-radius: 12px; background: var(--field); }
+html.ah .ah-job-prev { width: 64px; height: 64px; flex: none; object-fit: cover; border-radius: 12px; background: var(--field); display: none; /* shown once the picture has loaded */ }
+html.ah .ah-job-row:has(> .ah-job-txt:empty):not(:has(> .ah-job-prev[style*="block"])) { display: none; }
 html.ah .ah-job-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
 html.ah .ah-job-dim { font-size: 11.5px; color: var(--dim); }
 html.ah .ah-q-list { display: flex; flex-direction: column; gap: 8px; max-height: 320px; overflow-y: auto; }
@@ -2133,7 +2137,7 @@ html.ah #ah-session-title { font-size: 27px; line-height: 1.1; letter-spacing: .
 html.ah #ah-session-sub { font-size: 12.5px; color: var(--dim); margin-top: 5px; }
 html.ah #ah-session-sub[hidden] { display: none; }
 
-/* ---------- Parked & keep-warm status pill in Create header ---------- */
+/* ---------- Parked & keep-warm status pill (Outputs panel) ---------- */
 html.ah #ah-parked-pill {
     display: inline-flex;
     align-items: center;
@@ -2150,11 +2154,11 @@ html.ah #ah-parked-pill {
     font-variant-numeric: tabular-nums;
 }
 html.ah #ah-parked-pill[hidden] { display: none; }
-/* The pill has its own row, so the chat title and the "images / cost" line keep the full width. */
+/* The pill sits in its own row at the top of the Outputs panel (user request 2027-01-01). */
 html.ah #assistant-panel .assistant-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 html.ah #assistant-panel .assistant-header > #ah-chat-title-wrap { grid-column: 1; grid-row: 1; }
 html.ah #assistant-panel .assistant-header > .assistant-header-buttons { grid-column: 2; grid-row: 1; }
-html.ah #assistant-panel .assistant-header > #ah-parked-pill { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
+html.ah #ah-outputs-panel > #ah-parked-pill { align-self: flex-start; flex: none; max-width: calc(100% - 32px); margin: 0 16px 10px; }
 
 /* ---------- Light theme: stronger dim text ---------- */
 /* !important: the accent palette writes these as inline variables on <html>. */
