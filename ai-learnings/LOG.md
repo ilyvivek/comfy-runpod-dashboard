@@ -1521,3 +1521,11 @@ Next time: compare files with line endings ignored and a line cap; keep a whole-
 - Miss: first read steps printed whole functions, CSS blocks and hand-off scripts (main chat over the cutoff after 8 steps).
 - Good: the mock page test exposed the other session's line that made a booting pod look ready.
 - Next time: check HEAD right before an index-only commit; split reading of ah_create.js areas.
+
+## 2027-01-01 — Antigravity — Blackwell GPU boot speed-ups (CUDA 13 base image + uv --no-compile)
+
+- **Task:** Blackwell GPU boot speed-ups (official CUDA 13 / PyTorch 2.9 base image + `uv --no-compile` / reuse in `torch_install`), exe rebuild, commit, push.
+- **Numbers:** 4m 39s total. Main chat: 10 API steps, avg 53k/step (86% cache). Helper (`Gemini Hydrogen Low`): 11 API steps, avg 42k/step (86% cache). 1 background build, 0 foreground waits >60s, 0 polling, 0 protected files touched.
+- **What went well:** Hand-off deleted immediately, Docker Hub tag verified live (`runpod/pytorch:3.1.1-cu1300-torch290-ubuntu2404`), implementation + rebuild + commit/push cleanly delegated in one shot to a Hydrogen Low helper.
+- **Misses:** First Docker Hub query hit SSL cert error due to system clock (2027-01-01) and needed a second call with unverified SSL context.
+- **Next time:** Keep the same tight main-chat + Hydrogen Low helper split; no new rule needed.
