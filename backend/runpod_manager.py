@@ -4276,15 +4276,31 @@ class RunPodManager:
                 # 10 s window each) and returns them in score order, so the FIRST
                 # accepted is the highest-scoring pod that took the race — never
                 # the one that merely answered first, and never the cheapest.
-                from backend.gpu_stats import rank_key as _race_rk
-                _accepted.sort(key=lambda a: _race_rk(a[0].get("id", ""), a[1], a[3], media=_race_m, queue_size=_race_q))
+                from backend.gpu_preferences import explore_new_gpus as _race_explore_fn
+                from backend.gpu_stats import load_stats as _race_load_stats, prior_runs_for_media as _race_prior_runs, rank_key as _race_rk
+                _race_explore = _race_explore_fn()
+                if _race_explore:
+                    _race_stats = _race_load_stats()
+                    _accepted.sort(key=lambda a: (
+                        _race_prior_runs(a[0].get("id", ""), a[1], _race_m, _race_stats),
+                        -_race_corr(a[0].get("id", ""), a[1], a[3], media=_race_m, queue_size=_race_q),
+                    ))
+                else:
+                    _accepted.sort(key=lambda a: _race_rk(a[0].get("id", ""), a[1], a[3], media=_race_m, queue_size=_race_q))
                 _race_winner = _accepted[0]
                 _losers = _accepted[1:]
                 _win_corr = _race_corr(_race_winner[0].get("id", ""), _race_winner[1], _race_winner[3], media=_race_m, queue_size=_race_q)
-                logger.info(
-                    "[PodManager] RACE: %d of %d accepted. KEEPING the highest-scoring: %s @%s ($%.2f/hr, corr %.3f). Terminating %d loser(s) immediately.",
-                    len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], _win_corr, len(_losers),
-                )
+                if _race_explore:
+                    _win_runs = _race_prior_runs(_race_winner[0].get("id", ""), _race_winner[1], _race_m, _race_stats)
+                    logger.info(
+                        "[PodManager] RACE: %d of %d accepted. KEEPING the least-used (explore mode): %s @%s ($%.2f/hr, prior_runs=%d, corr=%.3f). Terminating %d loser(s) immediately.",
+                        len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], _win_runs, _win_corr, len(_losers),
+                    )
+                else:
+                    logger.info(
+                        "[PodManager] RACE: %d of %d accepted. KEEPING the highest-scoring: %s @%s ($%.2f/hr, corr %.3f). Terminating %d loser(s) immediately.",
+                        len(_accepted), len(_race_candidates), _race_winner[0]["label"], _race_winner[1], _race_winner[3], _win_corr, len(_losers),
+                    )
                 if _losers:
                     # WASTED-SPEND RECORDING (user decision 2026-11-29): every
                     # accepted loser billed from its acceptance until termination.
