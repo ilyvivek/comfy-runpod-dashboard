@@ -1583,3 +1583,11 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - **What went well:** Clean 2-file fix (`0520a99`), background build passed (`RESULT: ALL MARKERS IN BUNDLE`), app left running.
 - **Misses:** Investigator `e1ec67da` averaged 129k in 6 steps (likely printed a large log slice before filtering).
 - **Next time:** Remind investigators to cap `Select-String` / log outputs strictly to <=80 lines per command.
+
+## 2027-01-01 — Antigravity — Boot speed-ups (system Python uv), custom-node rc fix, and always-save pod logs
+
+- Task: Verify 0520a99 boot speed-ups & L4 failure, then implement system-Python uv fix, custom-node exit-code fix, and pre-terminate pod-log flushing across all termination paths + rebuild.
+- Numbers: 12m 45s | Main 18 API steps (avg 55k/step, 86% cache hit) | 3 Gemini Hydrogen (Low) helpers: 9 steps (44k avg), 8 steps (42k avg), 16 steps (48k avg) | 1 background build (2m8s, ALL MARKERS IN BUNDLE) | 0 polling, 0 foreground waits >60s.
+- What went well: Clean delegation to 3 lean helpers (all <50k avg), pre_build_check.py caught 2 parked pods before rebuild, single background build after user closed app, explicit git staging.
+- Misses: 3 single-command dashboard.log checks in main chat (date-format mismatch on first grep) that could have been asked of the first investigator helper or batched into one command.
+- Strategy for next time: Include exact pod-creation/termination lines in the investigator brief so the main chat needs 0 follow-up log greps.
