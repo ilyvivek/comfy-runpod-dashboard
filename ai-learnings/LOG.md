@@ -1598,3 +1598,11 @@ Task: Audit Claude Code's 2026-12-31/2027-01-01 UI work, implement reliability &
 Numbers: Main chat 13 API steps (avg 58k, 83% batched, 89% cache hit); 5 Gemini Hydrogen (Low) helpers (3-11 steps each, 27-38k avg); 1 background build in implementer helper; 0 foreground waits >60s.
 Misses: Subagent 693c5059 ran 5 single look-only steps in a row; verify_built_exe.py still has 4 old dist/assistant_guidelines.md markers left from commit a4b46eb.
 Next time: Remind every investigator brief to batch git + file checks in 1-2 turns, and check verify_built_exe.py markers whenever syncing a live dist/ text file.
+
+## 2027-01-01 — Antigravity — Fix RACE SWAP pod_ready card, park-pod log flush, and empty NODE_PIDS wait
+
+- Task: Follow-up pass — diagnose RTX A5000 stuck on "Launching ComfyUI" after RACE SWAP, missing bootstrap.log on parked pods, and false NODE_FAIL warning; implement all 3 fixes and rebuild exe.
+- Numbers: 1h 7m total (2 fix batches) | Main 31 API steps (avg 65k/step, 91% cache hit) | 5 Gemini Hydrogen (Low) helpers: 8-16 steps each (avg 42k-53k/step) | 2 background builds (1 per batch, 0 main-model builds) | 0 polling, 0 foreground waits >60s.
+- What went well: Every helper stayed under 16 steps and 54k avg context; pre_build_check.py safely paused both builds while parked pods were active; all Python/JS bundle markers passed.
+- Misses: Unrelated live dist/assistant_guidelines.md had 4 missing verify_built_exe.py markers (not touched by this chat).
+- Strategy for next time: Continue keeping helpers lean (<20 steps, <55k avg) with exact line-range briefs.
