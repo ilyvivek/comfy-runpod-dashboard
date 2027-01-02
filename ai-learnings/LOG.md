@@ -1504,3 +1504,11 @@ Next time: compare files with line endings ignored and a line cap; keep a whole-
 - Done: review of f065647 (no faults found), menu opens right, Current job wording, cheaper session list redraw, verifier markers, session move compared with its backup (150 of 150).
 - Misses: the main chat printed the whole review diff, long function listings and the verifier's marker list, so it passed the cutoff by step 10. The "Current job" fix left a blank 64 px band because the preview box takes space with no picture; it shipped in Antigravity's build. The session backup was first made of sessions.json, which was already frozen, because another tool had built and moved the sessions before this chat noticed.
 - Next time: check the exe time and dist/_internal first when others also build; look at a changed card in a page before committing it; run independent slow checks side by side.
+
+## 2027-01-01 — Antigravity — Overlap hf_transfer install + multi-session pod card refresh
+
+- Tool: Antigravity
+- Task: Overlap hf_transfer install with apt tools + fix multi-session pod card refresh
+- Numbers: 3 Hydrogen Low helpers total (all <=12 steps, <50k avg), 0 polling, 0 foreground waits >60s, clean 2-file fix + rebuild.
+- Misses: None.
+- Strategy for next time: Continue keeping each follow-up fix brief targeted to 1-2 files with exact line ranges.
