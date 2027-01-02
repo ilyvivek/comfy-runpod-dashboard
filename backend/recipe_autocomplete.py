@@ -85,7 +85,8 @@ async def autocomplete_draft(draft: dict[str, Any]) -> dict[str, Any]:
     custom_nodes = draft.get("custom_nodes") or []
     if custom_nodes:
         try:
-            from backend.custom_node_registry import resolve_custom_nodes
+            from backend.custom_node_registry import resolve_custom_nodes, warm_registry
+            await warm_registry()
             resolved = resolve_custom_nodes(custom_nodes)
             for pack in resolved.get("missing", []):
                 notes.append({"node": pack, "note": f"Could not auto-find a git URL for custom node pack '{pack}' — add it manually."})

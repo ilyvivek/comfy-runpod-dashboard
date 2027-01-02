@@ -30,6 +30,7 @@ duplicated here — they keep their existing ```web-tool block machinery.
 """
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import logging
 import re
@@ -1488,7 +1489,7 @@ async def _f_nodes_search(query: str, seen: set[str]) -> FetcherResult:
     name = (query or "").strip()
     if not name:
         return "(nodes_search needs a node class name)", 0, []
-    txt = search_node_pack(name)
+    txt = await asyncio.to_thread(search_node_pack, name)  # downloads: keep it off the server loop
     if not txt:
         return (f"(no pack found for node '{name}' — 0)", 0, [])
     return _render_items(f"node pack for '{name}':", [(name, [txt])], seen)

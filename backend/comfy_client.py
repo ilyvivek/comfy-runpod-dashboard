@@ -23,7 +23,7 @@ from typing import Any, Callable, Optional
 import httpx
 import websockets
 
-from backend import job_estimates, session_ctx
+from backend import job_estimates, session_ctx, shared_tls
 from backend.config import OUTPUT_DIR
 from backend.video_stitch import segment_index, stitch_segments
 
@@ -1297,16 +1297,18 @@ class ComfyClient:
         """
         last_exc: Exception | None = None
         ws = None
+        # Reuse one TLS setup; a ws:// address must get no ssl argument at all.
+        tls = {"ssl": shared_tls.websocket_context()} if ws_url.lower().startswith("wss://") else {}
         for attempt in range(1, attempts + 1):
             try:
                 if self._headers:
                     # Provider needs auth headers on the websocket handshake too.
                     ws = await websockets.connect(
                         ws_url, max_size=50 * 1024 * 1024,
-                        additional_headers=self._headers, open_timeout=60,
+                        additional_headers=self._headers, open_timeout=60, **tls,
                     )
                 else:
-                    ws = await websockets.connect(ws_url, max_size=50 * 1024 * 1024)
+                    ws = await websockets.connect(ws_url, max_size=50 * 1024 * 1024, **tls)
                 break
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc

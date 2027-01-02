@@ -18,6 +18,9 @@ EXE = "dist/ComfyRunPodDashboard.exe"
 # of any string constant) or "name" (a co_names entry anywhere in the module).
 CHECKS: dict[str, list[tuple[str, str, str]]] = {
     # 2026-12-22 (commit 7306468): single-instance mutex in the entry script (stored outside the PYZ).
+    "backend.shared_tls": [
+        ("one shared secure-connection setup (2027-01-01)", "Shared secure-connection setup ready in", "string"),
+    ],
     "desktop_app": [
         ("single-instance mutex (2026-12-22)", "Single-instance mutex could not be created", "string"),
     ],
@@ -235,10 +238,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the pod's aria2c never has to follow a Civitai 307 redirect (which was
         # rejected with HTTP 403 and left the model missing).
         ("live-download URL pre-resolve (2026-11-26)", "Resolved Civitai URL for live download", "string"),
-        # 2026-11-23 (video first-try fix): every pod launch now appends the
+        # 2026-11-23 (video first-try fix): every VIDEO pod launch appends the
         # VideoHelperSuite pack so the video graphs' VHS_VideoCombine is always
         # installed at boot (the 409-into-empty-self-correct failure, seen live).
-        ("video pack always-install (2026-11-23)", "video pack always installed", "string"),
+        ("video pack on video pods (2026-11-23, video pods only since 2027-01-01)", "ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pod).", "string"),
         # 2026-11-24 (price guard): the ladder refuses to deploy above the user's
         # per-hour cap, and retries a proven sold-out GPU before escalating.
         ("price guard refuses overspend (2026-11-24)", "Price guard: launch REFUSED", "string"),

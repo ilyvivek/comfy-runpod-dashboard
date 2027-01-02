@@ -57,6 +57,10 @@ apply_tz_formatter()
 # 500). This reconfigures the console streams to UTF-8 and stops a handler
 # failure from ever propagating into application code.
 harden_stream_encoding()
+# One shared secure-connection setup, before any request or thread uses httpx:
+# building one per client froze the server ~200 ms each time.
+from backend import shared_tls  # noqa: E402
+shared_tls.install()
 # Silence httpx/httpcore's raw "HTTP Request: POST https://api.runpod.io/..."
 # lines (they mention "mozilla" and look like browser navigation — they are
 # not; they are machine-to-machine API calls). Our own code logs every RunPod
@@ -797,6 +801,9 @@ async def on_startup() -> None:
         import threading as _threading
         _threading.Thread(target=_cleanup_orphan_thumbnails, name="thumb-cleanup", daemon=True).start()
         _threading.Thread(target=_startup_gallery_warmup, name="gallery-warmup", daemon=True).start()
+        # Download the node-pack list now, so the first recipe list is quick.
+        from backend.custom_node_registry import _fetch_manager_registry
+        _threading.Thread(target=_fetch_manager_registry, name="node-registry-warmup", daemon=True).start()
     except Exception as exc:
         logger.warning("[Server] Could not start the thumbnail cleanup: %s", exc)
 
@@ -3585,6 +3592,8 @@ async def _generate_reserved(req: GenerateRequest, sid: str, held: dict[str, Any
         _classes = _gct(workflow)
         _missing_classes = _missing_nodes(workflow, _pod_info)
         if _missing_classes:
+            from backend.custom_node_registry import warm_registry
+            await warm_registry()
             _detail = _describe_nodes(_missing_classes)
             logger.error("[Server] GRAPH PRE-FLIGHT: the pod's ComfyUI has NO node class(es) the workflow uses: %s", _detail)
             # AFTER-WAKE GUARD (2026-12-21): a pod woken from the parked pool that lacks a node pack is
@@ -3672,7 +3681,8 @@ async def _generate_reserved(req: GenerateRequest, sid: str, held: dict[str, Any
             # dead-end "the pack did not install", resolve each missing class_type
             # to the git URL of the pack that provides it, so the user/AI knows
             # EXACTLY which pack to add (or the AI can propose add_custom_node).
-            from backend.custom_node_registry import resolve_class_node_map
+            from backend.custom_node_registry import resolve_class_node_map, warm_registry
+            await warm_registry()
             class_map = resolve_class_node_map(missing_nodes)
             pack_hints = []
             for cls in missing_nodes:
@@ -9417,9 +9427,10 @@ async def recipes_list() -> dict[str, Any]:
     custom-node registry) so the frontend can pre-fill the pod-launch nodes box
     and flag any pack that still needs a URL.
     """
-    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes
+    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes, warm_registry
     from backend.recipe_library import load_library
 
+    await warm_registry()  # the download runs off the server loop; the rest is quick
     lib = load_library()
     workflows = lib.get("workflows", {})
     for recipe in lib.get("recipes", {}).values():
@@ -9492,8 +9503,10 @@ async def recipes_detail(recipe_id: str) -> dict[str, Any]:
     the resolved custom-node git URLs, mirroring the augmentation done by
     GET /api/recipes. This is the read side of the recipe edit flow.
     """
-    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes
+    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes, warm_registry
     from backend.recipe_library import get_recipe_full
+
+    await warm_registry()
 
     recipe = get_recipe_full(recipe_id)
     if not recipe:

@@ -18,10 +18,13 @@ All log messages are prefixed [NodeReg] and written in plain English.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -135,6 +138,10 @@ MANAGER_REGISTRY_URL = "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manag
 # In-memory cache of the fetched Manager registry (id -> git URL), so we only
 # download it once per app run.
 _manager_cache: dict[str, str] | None = None
+# One download at a time; after a failed one, wait this long before trying again.
+_manager_lock = threading.Lock()
+_manager_failed_at: float | None = None
+_MANAGER_RETRY_S = 300.0
 
 # In-memory cache of the Manager registry's CLASS-TYPE -> git URL reverse index,
 # built from each entry's `nodename_pattern` (a regex that matches the node
@@ -270,19 +277,43 @@ def _fetch_manager_registry() -> dict[str, str]:
     """Download the ComfyUI Manager registry and index it by normalized name.
 
     Returns {normalized_name: git_url}. On any failure returns {} so the caller
-    falls back to the local registry (never crashes the app on a network error).
+    falls back to the local registry (never crashes the app on a network error);
+    the download is tried again on the first call 5 minutes later. The download
+    blocks: async callers await warm_registry() first.
     """
-    global _manager_cache, _class_cache
     if _manager_cache is not None:
         return _manager_cache
+    if _manager_failed_recently():
+        return {}
+    with _manager_lock:
+        if _manager_cache is not None:
+            return _manager_cache
+        if _manager_failed_recently():
+            return {}
+        return _download_manager_registry()
+
+
+def _manager_failed_recently() -> bool:
+    failed = _manager_failed_at
+    return failed is not None and time.monotonic() - failed < _MANAGER_RETRY_S
+
+
+async def warm_registry() -> None:
+    """Load the registry on a worker thread, so the lookups that follow do not block the server."""
+    if _manager_cache is None:
+        await asyncio.to_thread(_fetch_manager_registry)
+
+
+def _download_manager_registry() -> dict[str, str]:
+    """One download attempt; only _fetch_manager_registry calls this, holding the lock."""
+    global _manager_cache, _class_cache, _manager_failed_at
     try:
         import httpx
         resp = httpx.get(MANAGER_REGISTRY_URL, timeout=20.0)
         if resp.status_code != 200:
-            logger.warning("[NodeRegistry] ComfyUI Manager registry returned HTTP %d (expected 200) — skipping auto-resolve.", resp.status_code)
-            _manager_cache = {}
-            _class_cache = []
-            return _manager_cache
+            logger.warning("[NodeRegistry] ComfyUI Manager registry returned HTTP %d (expected 200) — skipping auto-resolve; will try again in %.0f minutes.", resp.status_code, _MANAGER_RETRY_S / 60)
+            _manager_failed_at = time.monotonic()
+            return {}
         data = resp.json()
         nodes = data.get("custom_nodes") or []
         index: dict[str, str] = {}
@@ -312,15 +343,16 @@ def _fetch_manager_registry() -> dict[str, str]:
                 for p in patterns:
                     if p:
                         class_cache.append((p, url))
-        _manager_cache = index
         _class_cache = class_cache
+        _manager_cache = index
+        _manager_failed_at = None
         logger.info("[NodeRegistry] Loaded ComfyUI Manager registry: %d custom node(s) indexed for auto-resolve (%d class-type pattern(s)).", len(nodes), len(class_cache))
     except Exception as exc:
         # Log the REAL exception (the old code swallowed a NameError here that
         # silently emptied the class-type reverse index — fix 2026-08-27).
-        logger.warning("[NodeRegistry] Could not fetch ComfyUI Manager registry (%s: %s) — using the local registry only.", type(exc).__name__, exc)
-        _manager_cache = {}
-        _class_cache = []
+        logger.warning("[NodeRegistry] Could not fetch ComfyUI Manager registry (%s: %s) — using the local registry only; will try again in %.0f minutes.", type(exc).__name__, exc, _MANAGER_RETRY_S / 60)
+        _manager_failed_at = time.monotonic()
+        return {}
     return _manager_cache
 
 

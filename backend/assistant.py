@@ -3100,7 +3100,7 @@ async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
             # Queries the authoritative ComfyUI Manager registry (far more
             # reliable than a generic web search for this question).
             from backend.custom_node_registry import search_node_pack
-            parts.append(search_node_pack(str(tool.get("node_pack") or "")))
+            parts.append(await asyncio.to_thread(search_node_pack, str(tool.get("node_pack") or "")))
         elif "model_info" in tool:
             # MODEL-KNOWLEDGE LOOKUP (user-approved plan 2026-09-23): fetch a
             # LIBRARY model's Civitai page facts (author description, base
