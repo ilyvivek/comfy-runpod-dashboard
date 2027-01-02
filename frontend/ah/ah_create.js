@@ -1654,6 +1654,7 @@
         window.dispatchEvent(new CustomEvent("crd-session-changed", { detail: { sid } }));
         // a pod the app has only seen in its list of live pods: show it until its own poll answers
         if (!window.__lastPodStatus && LIVE_PODS.has(sid)) window.__lastPodStatus = LIVE_PODS.get(sid);
+        renderPodCard();
     }
     // After a session's saved outputs are loaded: what happened to it while it was in the background.
     function replayBackground() {
@@ -3093,6 +3094,7 @@
                 const seen = LEDGER.get(S.activeId) || new Map();
                 for (const [k, e] of seen) if (e.pod_id === op.pod_id) seen.delete(k);
                 op.pod_id = st.pod_id;
+                renderPodCard();
             } else {
                 closePodRecord(op, "a different pod took over");
                 op = null;
@@ -3474,7 +3476,7 @@
         // A "preparing" job can still be waiting for the pod, and a Nano Banana job never uses it: only a pod job that is
         // really generating proves the pod is ready.
         const podWorking = activeJobs.some((j) => j.status === "generating" && j.source !== "nano_banana");
-        const isReady = !isOffline && !isError && !isStopping && (status === "ready" || !!st.comfy_ready || podWorking);
+        const isReady = !isOffline && !isError && !isStopping && (status === "ready" || !!st.comfy_ready || podWorking || !!(openPod()?.t_ready));
         const isBooting = !isOffline && !isError && !isStopping && !isReady;
         const finished = G.queueDrained && !queueBusy;
 
