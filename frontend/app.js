@@ -14301,6 +14301,10 @@ async function init() {
             titleIcon.textContent = _editMeta.icon;
             titleText.textContent = _editMeta.heading;
             titleText.className = "edit-heading";
+        } else if (action.type === "create_character") {
+            card.classList.add("edit-card", "char-create-card");
+            titleText.textContent = "Create Character";
+            titleText.className = "edit-heading";
         }
         card.appendChild(title);
         card._editMeta = _editMeta;
@@ -14311,6 +14315,11 @@ async function init() {
             tgt.className = "edit-target edit-file-pill";
             tgt.textContent = `File: ${_editMeta ? _editMeta.fileLabel : action.target}`;
             tgt.title = `Edit target: ${action.target}`;
+            card.appendChild(tgt);
+        } else if (action.type === "create_character") {
+            const tgt = document.createElement("div");
+            tgt.className = "edit-target edit-file-pill";
+            tgt.textContent = "Target: Character Library";
             card.appendChild(tgt);
         }
 
@@ -14696,12 +14705,191 @@ async function init() {
             info.className = "diff-box";
             info.textContent = `+ The AI asks PERMISSION to view its visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""} for: ${action.reason || "your request"}. Approving attaches the log to the next message ONLY.`;
             card.appendChild(info);
-        } else if (action.type === "create_character" || action.type === "create_body_type") {
+        } else if (action.type === "create_character") {
+            const def = extractCreateDef(action);
+            const attrs = (def.attributes && typeof def.attributes === "object") ? def.attributes : {};
+            const baseModelVal = def.base_model || def.base_family || (Array.isArray(def.models) && def.models[0] && (def.models[0].filename || def.models[0])) || "";
+            const fieldsSpec = [
+                ["name", "Name", def.name || ""],
+                ["trigger_word", "Trigger Word", def.trigger_word || def.trigger || attrs.trigger_word || ""],
+                ["base_model", "Base Model", baseModelVal],
+                ["gender", "Gender", def.gender || ""],
+                ["age", "Age", def.age ?? attrs.age ?? ""],
+                ["nationality", "Nationality", def.nationality || attrs.nationality || ""],
+                ["race", "Race / Ethnicity", def.race || def.ethnicity || attrs.race || attrs.ethnicity || ""],
+                ["height", "Height", def.height || attrs.height || ""],
+                ["skin_tone", "Skin Tone", def.skin_tone || attrs.skin_tone || ""],
+                ["hair_color", "Hair Color", def.hair_color || attrs.hair_color || ""],
+                ["eye_color", "Eye Color", def.eye_color || attrs.eye_color || ""],
+            ];
+            const knownKeys = new Set(fieldsSpec.map(([k]) => k).concat(["trigger", "base_family", "ethnicity"]));
+            for (const [k, v] of Object.entries(attrs)) {
+                if (!knownKeys.has(k) && v !== "" && v != null && typeof v !== "object") {
+                    fieldsSpec.push([`attr:${k}`, k.replace(/_/g, " "), String(v)]);
+                }
+            }
+            for (const extraKey of ["appearance", "notes"]) {
+                if (def[extraKey] && typeof def[extraKey] === "string") {
+                    fieldsSpec.push([extraKey, extraKey.replace(/_/g, " "), def[extraKey]]);
+                }
+            }
+
+            const doneBar = document.createElement("div");
+            doneBar.className = "edit-done";
+            const doneText = document.createElement("span");
+            const detailsBtn = document.createElement("button");
+            detailsBtn.type = "button";
+            detailsBtn.className = "tool-btn";
+            detailsBtn.textContent = "Show details";
+            doneBar.append(doneText, detailsBtn);
+            card.appendChild(doneBar);
+
+            const sec = document.createElement("div");
+            sec.className = "edit-sec";
+            sec.dataset.mode = "add";
+
+            const secHead = document.createElement("div");
+            secHead.className = "edit-sec-head";
+            const badge = document.createElement("span");
+            badge.className = "edit-badge";
+            badge.textContent = "Add";
+            const secTitle = document.createElement("span");
+            secTitle.className = "edit-sec-title";
+            secTitle.textContent = def.name || "New Character";
+            const expandBtn = document.createElement("button");
+            expandBtn.type = "button";
+            expandBtn.className = "tool-btn";
+            expandBtn.textContent = "⤢ Expand";
+            expandBtn.addEventListener("click", () => openEditModal(sec, expandBtn));
+            secHead.append(badge, secTitle, expandBtn);
+            sec.appendChild(secHead);
+
+            const grid = document.createElement("div");
+            grid.className = "char-grid";
+            const fieldInputs = {};
+            for (const [key, labelText, val] of fieldsSpec) {
+                const field = document.createElement("div");
+                field.className = "field";
+                const lbl = document.createElement("label");
+                lbl.textContent = labelText;
+                const inp = document.createElement("input");
+                inp.value = val != null ? String(val) : "";
+                inp.disabled = true;
+                field.append(lbl, inp);
+                grid.appendChild(field);
+                fieldInputs[key] = inp;
+            }
+            sec.appendChild(grid);
+
+            const actionRow = document.createElement("div");
+            actionRow.className = "edit-sec-actions";
+            const approveBtn = document.createElement("button");
+            approveBtn.type = "button";
+            approveBtn.className = "btn btn-primary btn-small";
+            approveBtn.textContent = "Approve";
+            const editBtn = document.createElement("button");
+            editBtn.type = "button";
+            editBtn.className = "btn btn-ghost btn-small";
+            editBtn.textContent = "Edit";
+            const rejectBtn = document.createElement("button");
+            rejectBtn.type = "button";
+            rejectBtn.className = "btn btn-danger btn-small";
+            rejectBtn.textContent = "Reject";
+            actionRow.append(approveBtn, editBtn, rejectBtn);
+            sec.appendChild(actionRow);
+            card.appendChild(sec);
+
+            let editing = false;
+            let detailsOpen = false;
+            editBtn.addEventListener("click", () => {
+                editing = !editing;
+                Object.values(fieldInputs).forEach((inp) => { inp.disabled = !editing; });
+                editBtn.textContent = editing ? "Done editing" : "Edit";
+                if (fieldInputs.name) secTitle.textContent = fieldInputs.name.value.trim() || "New Character";
+            });
+            detailsBtn.addEventListener("click", () => {
+                detailsOpen = !detailsOpen;
+                sec.classList.toggle("hidden", !detailsOpen);
+                detailsBtn.textContent = detailsOpen ? "Hide details" : "Show details";
+            });
+
+            card._remaining = 1;
+            card._summary = `create character "${def.name || ""}"`;
+
+            approveBtn.addEventListener("click", async () => {
+                approveBtn.disabled = true;
+                rejectBtn.disabled = true;
+                editing = false;
+                Object.values(fieldInputs).forEach((inp) => { inp.disabled = true; });
+                editBtn.textContent = "Edit";
+                const updatedDef = { ...def, attributes: { ...attrs } };
+                for (const [key, inp] of Object.entries(fieldInputs)) {
+                    const v = inp.value.trim();
+                    if (key.startsWith("attr:")) {
+                        updatedDef.attributes[key.slice(5)] = v;
+                    } else if (["age", "nationality", "race", "height", "skin_tone", "hair_color", "eye_color", "trigger_word"].includes(key)) {
+                        updatedDef[key] = v;
+                        updatedDef.attributes[key] = v;
+                    } else {
+                        updatedDef[key] = v;
+                    }
+                }
+                const actionToApply = { ...action, character: updatedDef };
+                try {
+                    await applyHere(actionToApply);
+                    const cName = updatedDef.name || def.name || "Character";
+                    const cTrig = updatedDef.trigger_word || "";
+                    sec.classList.add("resolved");
+                    sec.dataset.decision = "approved";
+                    card.classList.remove("rejected");
+                    card.classList.add("approved");
+                    titleText.textContent = "Character Saved";
+                    doneText.textContent = `Saved character "${cName}"${cTrig ? ` (${cTrig})` : ""} to Character Library`;
+                    doneBar.className = "edit-done visible";
+                    sec.classList.add("hidden");
+                    actionRow.classList.add("hidden");
+                    detailsOpen = false;
+                    detailsBtn.textContent = "Show details";
+                    toast("✓ Approved and saved.", "success");
+                    transcriptLines.push(`   [APPROVED: ${card._summary}]`);
+                    pendingCards.delete(card);
+                    updateActionBar();
+                    updateGroupBar(card._group);
+                } catch (err) {
+                    const msg = err?.message || String(err);
+                    toast(`Apply failed: ${msg}`, "error");
+                    approveBtn.disabled = false;
+                    rejectBtn.disabled = false;
+                }
+            });
+
+            rejectBtn.addEventListener("click", () => {
+                editing = false;
+                Object.values(fieldInputs).forEach((inp) => { inp.disabled = true; });
+                editBtn.textContent = "Edit";
+                sec.classList.add("resolved");
+                sec.dataset.decision = "rejected";
+                card.classList.remove("approved");
+                card.classList.add("rejected");
+                titleText.textContent = "Character Rejected";
+                doneText.textContent = "Character creation cancelled";
+                doneBar.className = "edit-done rejected-bar visible";
+                sec.classList.add("hidden");
+                actionRow.classList.add("hidden");
+                detailsOpen = false;
+                detailsBtn.textContent = "Show details";
+                toast("Denied.");
+                transcriptLines.push(`   [DENIED: ${card._summary}]`);
+                pendingCards.delete(card);
+                updateActionBar();
+                updateGroupBar(card._group);
+            });
+        } else if (action.type === "create_body_type") {
             // CHARACTERS & BODY TYPES (2026-09-27): show EVERY field that will be
             // saved, so the user knows exactly what they are approving. The AI
             // may emit the definition nested, under "changes", or at the top
             // level — extractCreateDef normalizes all three shapes.
-            const isChar = action.type === "create_character";
+            const isChar = false;
             const def = extractCreateDef(action);
             const info = document.createElement("div");
             info.className = "diff-box";

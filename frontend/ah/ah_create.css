@@ -3104,6 +3104,71 @@ html.ah .edit-sec-head {
     border-bottom: 1px solid var(--line);
     min-width: 0;
 }
+html.ah .char-create-card .char-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 10px 12px;
+    background: rgba(16, 185, 129, 0.04);
+}
+html.ah .char-create-card .field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+html.ah .char-create-card .field label {
+    font-size: 10.5px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.35px;
+}
+html.ah .char-create-card .field input {
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 8px;
+    color: var(--text);
+    font-size: 12px;
+    font-family: inherit;
+}
+html.ah .char-create-card .field input:disabled {
+    background: transparent;
+    border-color: transparent;
+    padding-left: 0;
+    color: var(--text);
+    cursor: default;
+}
+html.ah .char-create-card .field input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+html.ah .char-create-card .edit-sec-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.02);
+}
+html.ah .char-create-card .edit-done {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(16, 185, 129, 0.08);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    color: var(--ah-ok);
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+html.ah .char-create-card .edit-done.rejected-bar {
+    background: rgba(239, 68, 68, 0.08);
+    border-color: rgba(239, 68, 68, 0.25);
+    color: var(--danger);
+}
+html.ah .char-create-card .edit-done.visible { display: flex; }
+html.ah .char-create-card .hidden { display: none !important; }
 html.ah .edit-badge {
     flex: 0 0 auto;
     padding: 2px 9px;
