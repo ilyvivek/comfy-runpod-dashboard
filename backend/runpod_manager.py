@@ -1707,7 +1707,16 @@ class RunPodManager:
 
         async def _runner_up(ru_pid: str) -> None:
             try:
+                from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+                try:
+                    await asyncio.wait_for(_archive_flush(ru_pid), timeout=4.0)
+                except Exception:
+                    pass
                 ok = await self._delete_one_pod(ru_pid)
+                try:
+                    await asyncio.wait_for(_archive_stop(ru_pid), timeout=4.0)
+                except Exception:
+                    pass
             except Exception as exc:
                 logger.error("[PodManager] terminate_everything: runner-up %s failed: %s", ru_pid, exc)
                 ok = False
@@ -1955,8 +1964,8 @@ class RunPodManager:
             # over the base python instead: into the --system-site-packages venv when parking, else the system python.
             # torchaudio is upgraded together with torch (the base image's torchaudio 2.8 will not import against torch 2.9;
             # torchaudio 2.9.0+cu130 exists on the cu130 index and ComfyUI imports torchaudio).
-            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; if [ "$BASE_HAS_CU13" = "1" ]; then if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; else USE_VENV="1"; if [ "$TORCH_AUTO13" = "1" ]; then TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; if [ "$PARK_PERSIST" = "1" ]; then VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; fi; fi ;;',
-            '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; if [ "$PARK_PERSIST" = "1" ]; then USE_VENV="1"; VENV_SYS_PKGS="1"; fi ;;',
+            '    cu13) TORCH_INDEX="https://download.pytorch.org/whl/cu130"; TORCH_PKGS="torch==2.9.0 torchvision==0.24.0"; if [ "$BASE_HAS_CU13" = "1" ]; then USE_VENV="0"; else USE_VENV="1"; if [ "$TORCH_AUTO13" = "1" ]; then TORCH_PKGS="torch==2.9.0 torchvision==0.24.0 torchaudio==2.9.0"; if [ "$PARK_PERSIST" = "1" ]; then VENV_SYS_PKGS="1"; else USE_VENV="0"; fi; fi; fi ;;',
+            '    *)    TORCH_VARIANT=cu128; TORCH_INDEX="https://download.pytorch.org/whl/cu128"; TORCH_PKGS="torch==2.8.0 torchvision==0.23.0"; USE_VENV="0" ;;',
             '  esac',
             '  if [ "$PARK_PERSIST" = "1" ] && [ "$VENV_SYS_PKGS" = "1" ]; then',
             '    VENV_DIR="/tmp/comfy_venv"',
@@ -2303,7 +2312,7 @@ class RunPodManager:
             f"          timeout 900 pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128 > /tmp/pip_torch128.log 2>&1 || tail -n 10 /tmp/pip_torch128.log; fi; fi; fi; "
             f"    if (command -v uv >/dev/null 2>&1 && timeout 600 env UV_CACHE_DIR=/tmp/uv_cache uv pip install --system --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1) || (python3 -m pip install -q uv >/dev/null 2>&1 && timeout 600 env UV_CACHE_DIR=/tmp/uv_cache python3 -m uv pip install --system --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1); then "
             f"      echo \"[bootstrap] ComfyUI Python dependencies installed via uv\"; "
-            f"    elif timeout 600 pip install --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
+            f"    elif timeout 600 pip install --no-compile --break-system-packages -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1 || timeout 600 pip install --no-compile -r {_cdir}/requirements.txt > /tmp/pip_requirements.log 2>&1; then "
             f"      echo \"[bootstrap] ComfyUI Python dependencies installed via pip\"; "
             f"    else echo \"[bootstrap] WARNING: ComfyUI pip install FAILED - last 30 lines of /tmp/pip_requirements.log:\"; tail -n 30 /tmp/pip_requirements.log; false; fi; }} "
             f"  && touch {_cdir}/requirements.txt.installed ) & "
@@ -2568,12 +2577,12 @@ class RunPodManager:
                 continue
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
             node_bg_lines.append(f'python3 /tmp/pod_status.py detail "Installing custom node {name} (backgrounded)" 2>/dev/null || true')
-            node_bg_lines.append("( ")
+            node_bg_lines.append("( _nc_rc=0;")
             # Step time only: the LAST pack to finish wins. An EXIT trap keeps the subshell's exit status.
             node_bg_lines.append("trap 'python3 /tmp/pod_status.py marklast \"Custom nodes finished\" >/dev/null 2>&1 || true' EXIT")
             node_bg_lines.append(f'echo "[bootstrap] Installing custom node {name}..."')
             node_bg_lines.append(f'if [ -d {_cdir}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {_cdir}/custom_nodes/{shlex.quote(name)}; fi')
-            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || {{ echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"; echo \"{name} (git clone)\" >> /tmp/node_failed.txt; }}")
+            node_bg_lines.append(f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {_cdir}/custom_nodes/{shlex.quote(name)} || {{ echo \"[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing\"; echo \"{name} (git clone)\" >> /tmp/node_failed.txt; _nc_rc=1; }}")
             # Custom-node pip installs run AFTER both PIP_PID (ComfyUI deps) and
             # NODE_PIDS (git clones) finish so two pip processes never race on
             # the same Python environment or pip cache.
@@ -2619,6 +2628,7 @@ class RunPodManager:
                 node_bg_lines.append('else')
                 node_bg_lines.append('  echo "[bootstrap] WARNING: ReActor nodes.py not found after the clone — the NSFW patch was not applied."')
                 node_bg_lines.append('fi')
+            node_bg_lines.append("exit $_nc_rc")
             node_bg_lines.append(") &")
             node_bg_lines.append("NODE_PIDS+=($!)")
         # INSTALLING STAGE ONLY WHEN SOMETHING INSTALLS (user decision
@@ -5981,23 +5991,24 @@ class RunPodManager:
         # already on disk; losing a few final lines of pod logs is a far better
         # outcome than leaking a paying pod. The DELETE now goes out FIRST, and
         # the archive flush afterwards is capped so it can never delay anything.
+        # POD-SIDE LOG ARCHIVE FLUSH (4 s cap) BEFORE DELETE so final pod-side
+        # log lines are captured before RunPod destroys the container.
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+            await asyncio.wait_for(asyncio.gather(*[_archive_flush(p) for p in pod_ids]), timeout=4.0)
+        except asyncio.TimeoutError:
+            logger.warning("[PodManager] Pod-side log archive flush did not finish within 4 s; proceeding with terminate.")
+        except Exception as exc:
+            logger.warning("[PodManager] Could not flush pod-side log archive before terminate: %s (archive is best-effort).", exc)
+
         _res = await asyncio.gather(*[self._delete_one_pod(p) for p in pod_ids], return_exceptions=True)
         self._failed_deletes = [p for p, ok in zip(pod_ids, _res) if ok is not True]
 
-        # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): one last
-        # snapshot + stop the poller, now that billing is already stopped.
-        # Hard-capped: this is a nicety, never a blocker.
         try:
-            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
-            await asyncio.wait_for(asyncio.gather(*[_archive_flush(p) for p in pod_ids]), timeout=5.0)
-            await asyncio.wait_for(asyncio.gather(*[_archive_stop(p) for p in pod_ids]), timeout=5.0)
-        except asyncio.TimeoutError:
-            logger.warning(
-                "[PodManager] Pod-side log archive did not finish within 5 s; skipping it. "
-                "Billing is already stopped, so this is harmless."
-            )
+            from backend.pod_logs_archive import stop as _archive_stop
+            await asyncio.wait_for(asyncio.gather(*[_archive_stop(p) for p in pod_ids]), timeout=4.0)
         except Exception as exc:
-            logger.warning("[PodManager] Could not flush/stop pod-side log archive after terminate: %s (archive is best-effort; rest of the app is unaffected).", exc)
+            logger.warning("[PodManager] Could not stop pod-side log archive after terminate: %s (archive is best-effort).", exc)
 
         # Delete this launch's ephemeral template so nothing accumulates.
         template_id = self.state.template_id
@@ -6279,6 +6290,11 @@ class RunPodManager:
         # _SESSION_POD_IDS (exit failsafe) and app close deletes it (task cancel + account sweep).
         self._all_pod_ids.discard(pid)
         _SESSION_POD_IDS.add(pid)
+        try:
+            from backend.pod_logs_archive import start as _archive_start
+            _archive_start(pid)
+        except Exception:
+            pass
         _park_seq_start = int(getattr(self, "_terminate_all_parked_seq", 0))
         ready = False
         try:
@@ -6311,7 +6327,17 @@ class RunPodManager:
                                        reason=f"runner-up ComfyUI not ready after {_el:.0f} s")
                     except Exception as _gs_exc:
                         logger.info("[PodManager] Runner-up boot-failure gpu_stats record failed (%s) — stats only.", _gs_exc)
+                try:
+                    from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+                    await asyncio.wait_for(_archive_flush(pid), timeout=4.0)
+                except Exception:
+                    pass
                 await self._delete_one_pod(pid)
+                try:
+                    from backend.pod_logs_archive import stop as _archive_stop
+                    await asyncio.wait_for(_archive_stop(pid), timeout=4.0)
+                except Exception:
+                    pass
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text=f"Not ready after {_el:.0f} s (limit {_limit_s:.0f} s) - deleted")
                 return
@@ -6406,7 +6432,17 @@ class RunPodManager:
             _setup = await self._wait_setup_complete_before_park(pid, deadline_mono=t0 + _limit_s)
             if _setup == "aborted":
                 logger.info("[PodManager] RACE RUNNER-UP %s (%s): app closing or parked pods cleared during the setup check - deleting it.", pid, label)
+                try:
+                    from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+                    await asyncio.wait_for(_archive_flush(pid), timeout=4.0)
+                except Exception:
+                    pass
                 await self._delete_one_pod(pid)
+                try:
+                    from backend.pod_logs_archive import stop as _archive_stop
+                    await asyncio.wait_for(_archive_stop(pid), timeout=4.0)
+                except Exception:
+                    pass
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text="Deleted while parking (app closing or parked pods cleared)")
                 return
@@ -6433,7 +6469,17 @@ class RunPodManager:
             pod_managers.shared.background_rates.pop(pid, None)   # stopped: no longer billed for a GPU
             if self._shutting_down or int(getattr(self, "_terminate_all_parked_seq", 0)) != _park_seq_start:
                 logger.info("[PodManager] RACE RUNNER-UP %s: terminate-all ran while it was parking — deleting it.", pid)
+                try:
+                    from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+                    await asyncio.wait_for(_archive_flush(pid), timeout=4.0)
+                except Exception:
+                    pass
                 await self._delete_one_pod(pid)
+                try:
+                    from backend.pod_logs_archive import stop as _archive_stop
+                    await asyncio.wait_for(_archive_stop(pid), timeout=4.0)
+                except Exception:
+                    pass
                 _SESSION_POD_IDS.discard(pid)
                 self._bg_boot_set(pid, stage="deleted", result_text="Deleted while parking (parked pods were cleared)")
                 return
