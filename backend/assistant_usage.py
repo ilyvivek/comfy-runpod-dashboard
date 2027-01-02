@@ -120,27 +120,47 @@ async def reconcile_generation(generation_id: str, api_key: str) -> None:
     record_usage(correction)
 
 
+# The ledger only ever grows and the usage display asks for it every few seconds, so the rows
+# already read are kept and only the new end of the file is read.
+_TAIL_CHECK = 256
+_rows_cache: dict[str, Any] = {"path": "", "offset": 0, "tail": b"", "rows": []}
+
+
 def _read_rows() -> list:
+    """Every ledger row, oldest first. The rows are shared: callers must not change them."""
     path = ledger_path()
     if not path.exists():
         return []
-    rows: list = []
     try:
         with _LOCK:
-            with path.open("r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        obj = json.loads(line)
-                    except (json.JSONDecodeError, ValueError):
-                        continue
-                    if isinstance(obj, dict):
-                        rows.append(obj)
+            c = _rows_cache
+            with path.open("rb") as fh:
+                size = fh.seek(0, 2)
+                known = c["path"] == str(path) and size >= c["offset"]
+                if known:
+                    fh.seek(c["offset"] - len(c["tail"]))
+                    known = fh.read(len(c["tail"])) == c["tail"]
+                if not known:   # first read, or the file was replaced: start over
+                    c.update(path=str(path), offset=0, tail=b"", rows=[])
+                fh.seek(c["offset"])
+                data = fh.read()
+            data = data[:data.rfind(b"\n") + 1]   # a half-written last line waits for the next read
+            for line in data.split(b"\n"):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(obj, dict):
+                    c["rows"].append(obj)
+            c["offset"] += len(data)
+            c["tail"] = (c["tail"] + data[-_TAIL_CHECK:])[-_TAIL_CHECK:]
+            return list(c["rows"])
     except Exception as exc:
         logger.warning("[AssistantUsage] Could not read usage ledger: %s", exc)
-    return rows
+        return []
 
 
 def _latest_by_request(rows: list) -> list:

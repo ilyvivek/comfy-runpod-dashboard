@@ -427,7 +427,7 @@ async def live(conversation: str = "", session_id: str = "") -> dict[str, Any]:
     # COST FIX (report "Cost tracking", 2026-12-19): _ledger_tail keeps the NEWEST row per request,
     # so a reply OpenRouter confirmed later is represented by its "correction" row. Filtering on
     # record_type == "request" dropped every confirmed reply from the chat total (undercount).
-    rows = [r for r in _ledger_tail() if r.get("status", "success") == "success" and r.get("record_type", "request") in ("request", "correction")]
+    rows = [r for r in await asyncio.to_thread(_ledger_tail) if r.get("status", "success") == "success" and r.get("record_type", "request") in ("request", "correction")]
     try:
         import backend.assistant as _a
         conv = conversation

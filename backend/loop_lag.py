@@ -60,7 +60,7 @@ def _watch() -> None:
 
 async def _ticks() -> None:
     global _last_tick, _busy_with
-    last_log, skipped = 0.0, 0
+    last_log, skipped, worst, worst_at = 0.0, 0, 0.0, ""
     _last_tick = time.monotonic()
     while True:
         await asyncio.sleep(_TICK_S)
@@ -73,10 +73,12 @@ async def _ticks() -> None:
         _pauses.append((now, pause))
         if now - last_log < _LOG_EVERY_S:
             skipped += 1
+            if pause > worst:
+                worst, worst_at = pause, busy or "unknown"
             continue
         logger.warning("[Timing] The server could not answer for %.1f s (expected under %.2f s). It was busy in: %s.%s",
-                       pause, _PAUSE_S, busy or "unknown", f" {skipped} more pause(s) since the last such line." if skipped else "")
-        last_log, skipped = now, 0
+                       pause, _PAUSE_S, busy or "unknown", f" {skipped} more pause(s) since the last such line, the longest {worst:.1f} s in: {worst_at}." if skipped else "")
+        last_log, skipped, worst, worst_at = now, 0, 0.0, ""
 
 
 def start() -> None:
