@@ -1554,14 +1554,30 @@ def main() -> int:
         try:
             code = pyz.extract(module)
         except KeyError:
-            # The entry script (desktop_app) is stored in the outer archive, not in the PYZ.
-            try:
-                import marshal
-                code = marshal.loads(outer.extract(module))
-            except Exception:
-                print(f"FAIL: module {module} is NOT in the bundle", flush=True)
-                failures += 1
-                continue
+            # With noarchive=True, pure-Python modules live as loose .pyc files
+            # under dist/_internal/ instead of inside PYZ.pyz.
+            import marshal
+            from pathlib import Path
+            rel = module.replace(".", "/")
+            pyc_candidates = [
+                Path("dist/_internal") / f"{rel}.pyc",
+                Path("dist/_internal") / rel / "__init__.pyc",
+            ]
+            code = None
+            for pyc_path in pyc_candidates:
+                if pyc_path.is_file():
+                    with open(pyc_path, "rb") as f:
+                        f.read(16)  # skip 16-byte PEP 552 .pyc header
+                        code = marshal.load(f)
+                    break
+            if code is None:
+                # The entry script (desktop_app) is stored in the outer archive, not in the PYZ.
+                try:
+                    code = marshal.loads(outer.extract(module))
+                except Exception:
+                    print(f"FAIL: module {module} is NOT in the bundle", flush=True)
+                    failures += 1
+                    continue
         print(f"\nmodule: {module} (co_filename={code.co_filename})", flush=True)
         strings, names, varnames = _collect(code)
         for label, marker, kind in checks:
