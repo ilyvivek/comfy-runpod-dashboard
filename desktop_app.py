@@ -43,18 +43,18 @@ import webview
 # ------------------------------------------------------------------ File logging (MUST run before backend imports)
 
 if getattr(sys, "frozen", False):
-    LOG_PATH = Path(sys.executable).resolve().parent / "dashboard.log"
+    _APP_DATA_DIR = Path(sys.executable).resolve().parent
 else:
-    LOG_PATH = Path(__file__).resolve().parent / "dashboard.log"
+    _crd_data_dir = os.environ.get("CRD_DATA_DIR", "").strip()
+    _APP_DATA_DIR = Path(_crd_data_dir).resolve() if _crd_data_dir else Path(__file__).resolve().parent
+
+LOG_PATH = _APP_DATA_DIR / "dashboard.log"
 
 # WebView2 persistent profile (cookies + localStorage). pywebview DEFAULTS to
 # private_mode=True, which DISCARDS localStorage on every app exit — that is
 # why the viewer's "Hide strip" preference never survived a restart. Storing
 # the profile next to the exe makes localStorage persist across sessions.
-if getattr(sys, "frozen", False):
-    WEBVIEW_DATA_DIR = Path(sys.executable).resolve().parent / "webview_data"
-else:
-    WEBVIEW_DATA_DIR = Path(__file__).resolve().parent / "webview_data"
+WEBVIEW_DATA_DIR = _APP_DATA_DIR / "webview_data"
 
 # TIMEZONE-EXPLICIT LOGGING (user mandate 2026-08-31): every log line must
 # state its timezone so a pasted log is self-describing. The app runs in the
@@ -1470,13 +1470,7 @@ def main() -> None:
     server_thread = threading.Thread(target=_start_server, daemon=True)
     server_thread.start()
 
-    if not _wait_for_server(APP_HOST, APP_PORT):
-        logger.error("[DesktopApp] Backend failed to start within 30 seconds — see log lines above.")
-        print("ERROR: Backend failed to start within 30 seconds. See dashboard.log", file=sys.stderr)
-        sys.exit(1)
-
     # BUILD STAMP IN THE URL (2026-12-17): a new address per build means WebView2 can
-    _STARTUP_METRICS["server_ready_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
     # never show a cached screen from an older build (seen live: the old app.js ran
     # after a rebuild). The stamp is the exe's (or index.html's) modified time.
     try:
@@ -1484,11 +1478,74 @@ def main() -> None:
         _build_stamp = str(int(_stamp_src.stat().st_mtime))
     except OSError:
         _build_stamp = "0"
-    logger.info("[DesktopApp] Backend is up. Opening the native window (maximized), screen build stamp %s...", _build_stamp)
+    _target_url = f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}"
+    _health_url = f"http://{APP_HOST}:{APP_PORT}/api/health"
+
+    def _record_startup_summary() -> None:
+        global _STARTUP_RECORDED
+        if _STARTUP_RECORDED:
+            return
+        if "window_shown_s" not in _STARTUP_METRICS or "server_ready_s" not in _STARTUP_METRICS:
+            return
+        _STARTUP_RECORDED = True
+        try:
+            import json
+            from datetime import datetime, timezone
+            window_shown_s = _STARTUP_METRICS["window_shown_s"]
+            imports_s = _STARTUP_METRICS.get("imports_s", 0.0)
+            server_ready_s = _STARTUP_METRICS["server_ready_s"]
+            total_s = max(window_shown_s, server_ready_s)
+            logger.info(
+                "[DesktopApp] Startup summary: total=%.2fs (imports=%.2fs, server_ready=%.2fs, window_shown=%.2fs)",
+                total_s,
+                imports_s,
+                server_ready_s,
+                window_shown_s,
+            )
+            entry = {
+                "timestamp_local": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "frozen": bool(getattr(sys, "frozen", False)),
+                "total_s": total_s,
+                "imports_s": imports_s,
+                "server_ready_s": server_ready_s,
+                "window_shown_s": window_shown_s,
+            }
+            timings_path = LOG_PATH.parent / "startup_timings.jsonl"
+            with timings_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as exc:
+            logger.warning("[DesktopApp] Could not record startup timing: %s", exc)
+
+    def _watch_server_ready() -> None:
+        if not _wait_for_server(APP_HOST, APP_PORT, timeout=30.0):
+            logger.error("[DesktopApp] Backend failed to start within 30 seconds — see log lines above.")
+            return
+        _STARTUP_METRICS["server_ready_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
+        logger.info("[DesktopApp] Backend is up in %.2fs.", _STARTUP_METRICS["server_ready_s"])
+        _record_startup_summary()
+
+    threading.Thread(target=_watch_server_ready, name="server-ready-watch", daemon=True).start()
+
+    logger.info("[DesktopApp] Opening the native window immediately (maximized), screen build stamp %s...", _build_stamp)
     global _main_window
+    _splash_html = f"""<!doctype html>
+<html>
+<head><meta charset="utf-8"><style>
+html,body{{margin:0;height:100%;background:#0b0d12;color:#cbd5e1;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;}}
+.box{{text-align:center;font-size:14px;opacity:0.85;}}
+</style></head>
+<body><div class="box">Starting Comfy RunPod Dashboard…</div>
+<script>
+(function poll(){{
+  fetch("{_health_url}", {{cache: "no-store"}})
+    .then(function(r){{ if(r.ok) window.location.replace("{_target_url}"); else setTimeout(poll, 100); }})
+    .catch(function(){{ setTimeout(poll, 100); }});
+}})();
+</script></body></html>"""
     _main_window = webview.create_window(
         APP_WINDOW_TITLE,
-        f"http://{APP_HOST}:{APP_PORT}/?build={_build_stamp}",
+        html=_splash_html,
         width=1360,
         height=860,
         min_size=(1000, 640),
@@ -1516,37 +1573,10 @@ def main() -> None:
 
     # Record startup timing once when the initial window finishes loading.
     def _on_first_loaded() -> None:
-        global _STARTUP_RECORDED
-        if _STARTUP_RECORDED:
+        if "window_shown_s" in _STARTUP_METRICS:
             return
-        _STARTUP_RECORDED = True
-        try:
-            import json
-            from datetime import datetime, timezone
-            window_shown_s = round(time.perf_counter() - _PROCESS_START_PERF, 3)
-            imports_s = _STARTUP_METRICS.get("imports_s", 0.0)
-            server_ready_s = _STARTUP_METRICS.get("server_ready_s", 0.0)
-            logger.info(
-                "[DesktopApp] Startup summary: total=%.2fs (imports=%.2fs, server_ready=%.2fs, window_shown=%.2fs)",
-                window_shown_s,
-                imports_s,
-                server_ready_s,
-                window_shown_s,
-            )
-            entry = {
-                "timestamp_local": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "frozen": bool(getattr(sys, "frozen", False)),
-                "total_s": window_shown_s,
-                "imports_s": imports_s,
-                "server_ready_s": server_ready_s,
-                "window_shown_s": window_shown_s,
-            }
-            timings_path = LOG_PATH.parent / "startup_timings.jsonl"
-            with timings_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry) + "\n")
-        except Exception as exc:
-            logger.warning("[DesktopApp] Could not record startup timing: %s", exc)
+        _STARTUP_METRICS["window_shown_s"] = round(time.perf_counter() - _PROCESS_START_PERF, 3)
+        _record_startup_summary()
 
     try:
         _main_window.events.loaded += _on_first_loaded

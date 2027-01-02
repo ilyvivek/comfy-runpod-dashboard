@@ -4424,7 +4424,7 @@ class RunPodManager:
                         if _exp_fn() and _sweep:
                             from backend.gpu_stats import load as _exp_load, prior_runs_for_media as _exp_runs
                             _exp_stats = _exp_load()
-                            _exp_media = media or "image"
+                            _exp_media = _rp_media or "image"
                             _min_runs = min(_exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) for g, c in _sweep)
                             _tier = [(g, c) for g, c in _sweep if _exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) == _min_runs]
                             _rest = [(g, c) for g, c in _sweep if _exp_runs(g.get("id", ""), c, _exp_media, _exp_stats) != _min_runs]

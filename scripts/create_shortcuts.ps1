@@ -11,8 +11,12 @@ $ErrorActionPreference = "Stop"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 
 if (-not $TargetPath) {
+    $vbs = Join-Path $projectRoot "scripts\launch_dashboard.vbs"
     $exe = Join-Path $projectRoot "dist\ComfyRunPodDashboard.exe"
-    if (Test-Path $exe) {
+    if (Test-Path $vbs) {
+        $TargetPath = "wscript.exe"
+        $Arguments   = "`"$vbs`""
+    } elseif (Test-Path $exe) {
         $TargetPath = $exe
         $Arguments   = ""
     } else {

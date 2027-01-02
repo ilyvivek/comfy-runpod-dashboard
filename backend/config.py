@@ -13,7 +13,8 @@ from dotenv import load_dotenv
 if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
 else:
-    BASE_DIR = Path(__file__).resolve().parent.parent
+    _crd_data_dir = os.environ.get("CRD_DATA_DIR", "").strip()
+    BASE_DIR = Path(_crd_data_dir).resolve() if _crd_data_dir else Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
