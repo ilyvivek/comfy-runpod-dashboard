@@ -240,12 +240,14 @@ user-visible behaviour is added only after the user approves it in a plan.
 - AI-behaviour problems (the app's built-in assistant) are fixed through its instructions
   FIRST, never with new app-side guards that second-guess the AI (see `.agents/rules/ai-instructions.md`).
 
-## 6. The rebuild gate
+## 6. Restarting the app (no exe rebuild needed)
 
-The user runs the packaged exe, not the source. After ANY change to `backend/`,
-`frontend/`, `workflows/`, or anything bundled, rebuild ONCE, after the last edit, and
-state the result in the closing message. Follow `.agents/skills/build-exe/SKILL.md`.
-Rule-file-only changes (`GEMINI.md`, `.agents/`, `.gitignore`) need no rebuild.
+The user runs the app directly from source via `scripts\launch_dashboard.vbs`
+(`venv\Scripts\pythonw.exe desktop_app.py` with `CRD_DATA_DIR=dist`), NOT the packaged exe.
+After changes to `backend/`, `frontend/`, or `workflows/`, do **NOT** run `scripts\build_exe.bat`
+unless the user explicitly asks to rebuild the exe (`/build`). Instead, simply restart the app
+via `scripts\launch_dashboard.vbs` (only when no RunPod pod is running) so the new source code
+takes effect. Rule-file-only changes (`GEMINI.md`, `.agents/`, `.gitignore`) need no restart.
 
 ## 7. Commit and push
 
