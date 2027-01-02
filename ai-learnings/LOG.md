@@ -1552,3 +1552,10 @@ Next time: give the pod-file part its own chat, and cap code prints to the named
 - **What went well:** Every helper stayed tiny (5–11 steps, <=75k avg), all 3 builds ran in the background via helpers, and all 3 fixes landed cleanly (`9f81a4d`).
 - **Misses:** Main chat had 1 run of 3 single look-only steps when locating `VideoHelperSuite` and `Machine is running`; could have batched those two greps into one command.
 - **Next time:** Batch independent greps across backend and frontend in a single command.
+
+## 2027-01-01 — Claude Code — Server freezes that slowed session switches
+
+- Task: find and fix server freezes that delay session switches. Causes: a new TLS setup per httpx client (~200 ms each, 10 at once = 2.7 s), a blocking node-pack list download (7.9 s), and the usage display re-reading a 9 MB ledger every few seconds.
+- Numbers: main ~14 steps at 110k average context; 1 implementer (18 steps, 108k average). Plan before edits, one helper build planned.
+- Misses: two look-ups printed too much (session code, start-up log); helper passed 100k average; the ledger freeze was found only after the first commit, so a second rebuild is needed.
+- Next time: for a freeze, scan async endpoints for file reads and polling as well as network calls before planning.
