@@ -1529,3 +1529,10 @@ Next time: compare files with line endings ignored and a line cap; keep a whole-
 - **What went well:** Hand-off deleted immediately, Docker Hub tag verified live (`runpod/pytorch:3.1.1-cu1300-torch290-ubuntu2404`), implementation + rebuild + commit/push cleanly delegated in one shot to a Hydrogen Low helper.
 - **Misses:** First Docker Hub query hit SSL cert error due to system clock (2027-01-01) and needed a second call with unverified SSL context.
 - **Next time:** Keep the same tight main-chat + Hydrogen Low helper split; no new rule needed.
+
+## 2027-01-01 — Claude Code — Swapped-out pods park; log-finding fixes
+
+Numbers: main 20 steps, 133k average context, over the cutoff by step 12; page helper 15 steps, 101k average; 2 commits; build in a helper.
+Good: one batch of reads found the whole swap path; a new offline test (24 checks) runs swap, park, delete and false-failure cases; both existing-test failures were traced to test fakes, not the app.
+Misses: several overlapping code prints of runpod_manager.py filled the chat early; an edit script matched the wrong "reset" function and cost a re-run; another session committed the pod changes under its own message while they were still untested.
+Next time: give the pod-file part its own chat, and cap code prints to the named functions.
